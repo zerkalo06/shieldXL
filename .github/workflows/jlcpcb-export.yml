@@ -24,9 +24,10 @@ jobs:
 
           docker run --rm \
             --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -v "${{ github.workspace }}:/work" \
             -w /work \
-            kicad/kicad:7.0 \
+            kicad/kicad:8.0 \
             bash -c "
               kicad-cli pcb export gerbers --output jlcpcb_output/gerbers/ --layers F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts --subtract-soldermask --use-drill-file-origin \"$PCB_FILE\" && \
               kicad-cli pcb export drill --output jlcpcb_output/gerbers/ --format excellon --drill-origin plot --excellon-units mm --generate-map --map-format gerberx2 \"$PCB_FILE\" && \
