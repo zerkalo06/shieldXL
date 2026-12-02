@@ -6,47 +6,48 @@ on:
 jobs:
   export:
     runs-on: ubuntu-latest
-    container:
-      image: kicad/kicad:8.0
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Export Gerbers, Drills, and CPL for JLCPCB
+      - name: Export Gerbers, Drills, and CPL via Docker KiCad
         run: |
           mkdir -p jlcpcb_output/gerbers
-          # Locate the ShieldXL-M-20230615 .kicad_pcb file automatically
           PCB_FILE=$(find . -path "*20230615*" -name "*.kicad_pcb" | head -n 1)
           echo "Found PCB: $PCB_FILE"
 
-          # 1. Export Gerbers (with Edge.Cuts and JLCPCB-compatible Protel extensions)
-          kicad-cli pcb export gerbers \
-            --output jlcpcb_output/gerbers/ \
-            --layers F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts \
-            --subtract-soldermask \
-            --use-drill-file-origin \
-            "$PCB_FILE"
+          if [ -z "$PCB_FILE" ]; then
+            echo "ERROR: Could not find ShieldXL-M-20230615 .kicad_pcb file!"
+            find . -name "*.kicad_pcb"
+            exit 1
+          fi
 
-          # 2. Export Excellon Drill files (mm, merged PTH/NPTH)
-          kicad-cli pcb export drill \
-            --output jlcpcb_output/gerbers/ \
-            --format excellon \
-            --drill-origin plot \
-            --excellon-units mm \
-            --generate-map \
-            --map-format gerberx2 \
-            "$PCB_FILE"
+          # Run KiCad 7/8 CLI directly via Docker on the checked-out workspace
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work kicad/kicad:8.0 bash -c "
+            kicad-cli pcb export gerbers \
+              --output jlcpcb_output/gerbers/ \
+              --layers F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts \
+              --subtract-soldermask \
+              --use-drill-file-origin \
+              \"$PCB_FILE\" && \
+            kicad-cli pcb export drill \
+              --output jlcpcb_output/gerbers/ \
+              --format excellon \
+              --drill-origin plot \
+              --excellon-units mm \
+              --generate-map \
+              --map-format gerberx2 \
+              \"$PCB_FILE\" && \
+            kicad-cli pcb export pos \
+              --output jlcpcb_output/raw_pos.csv \
+              --format csv \
+              --units mm \
+              --side both \
+              --use-drill-file-origin \
+              \"$PCB_FILE\"
+          "
 
-          # 3. Export Pick & Place (.pos CSV)
-          kicad-cli pcb export pos \
-            --output jlcpcb_output/raw_pos.csv \
-            --format csv \
-            --units mm \
-            --side both \
-            --use-drill-file-origin \
-            "$PCB_FILE"
-
-          # 4. Convert KiCad CSV headers to JLCPCB CPL format
+          # Convert KiCad CSV headers to JLCPCB CPL format on the host runner
           python3 -c '
           import csv
           with open("jlcpcb_output/raw_pos.csv", "r") as infile, open("jlcpcb_output/ShieldXL-M-CPL.csv", "w", newline="") as outfile:
@@ -58,7 +59,7 @@ jobs:
                   writer.writerow([row["Ref"], row["PosX"] + "mm", row["PosY"] + "mm", row["Rot"], layer])
           '
 
-          # 5. Zip the Gerbers & Drills for JLCPCB upload
+          # Zip Gerbers & Drills
           cd jlcpcb_output/gerbers && zip -r ../ShieldXL-M-Gerbers.zip ./*
 
       - name: Upload JLCPCB Manufacturing Package
