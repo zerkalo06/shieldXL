@@ -10,11 +10,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Export Gerbers, Drills, and CPL via Docker KiCad
+      - name: Export Gerbers, Drills, CPL, and BOM via Docker KiCad
         run: |
           mkdir -p jlcpcb_output/gerbers
           PCB_FILE=$(find . -path "*20230615*" -name "*.kicad_pcb" | head -n 1)
+          SCH_FILE=$(find . -path "*20230615*" -name "*.kicad_sch" | head -n 1)
           echo "Found PCB: $PCB_FILE"
+          echo "Found SCH: $SCH_FILE"
 
           docker run --rm \
             --user "$(id -u):$(id -g)" \
@@ -23,12 +25,17 @@ jobs:
             -w /work \
             kicad/kicad:8.0 \
             bash -c "
-              kicad-cli pcb export gerbers --output jlcpcb_output/gerbers/ --layers F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts --subtract-soldermask --use-drill-file-origin \"$PCB_FILE\" && \
-              kicad-cli pcb export drill --output jlcpcb_output/gerbers/ --format excellon --drill-origin plot --excellon-units mm --generate-map --map-format gerberx2 \"$PCB_FILE\" && \
-              kicad-cli pcb export pos --output jlcpcb_output/raw_pos.csv --format csv --units mm --side both --use-drill-file-origin \"$PCB_FILE\"
+              kicad-cli pcb export gerbers --output jlcpcb_output/gerbers/ --layers F.Cu,B.Cu,F.Paste,B.Paste,F.SilkS,B.SilkS,F.Mask,B.Mask,Edge.Cuts --subtract-soldermask --use-drill-file-origin --no-x2 \"$PCB_FILE\" && \
+              kicad-cli pcb export drill --output jlcpcb_output/gerbers/ --format excellon --drill-origin plot --excellon-units mm \"$PCB_FILE\" && \
+              kicad-cli pcb export pos --output jlcpcb_output/raw_pos.csv --format csv --units mm --side both --use-drill-file-origin \"$PCB_FILE\" && \
+              kicad-cli sch export bom --output jlcpcb_output/raw_bom.csv --fields 'Value,Reference,Footprint,LCSC,LCSC Part #,LCSC_Part,MPN,\${DNP}' --labels 'Comment,Designator,Footprint,LCSC,LCSC_ALT1,LCSC_ALT2,MPN,DNP' --group-by 'Value,Footprint' --exclude-dnp \"$SCH_FILE\"
             "
 
+          # Format CPL for JLCPCB
           python3 -c "import csv; r=csv.DictReader(open('jlcpcb_output/raw_pos.csv')); w=csv.writer(open('jlcpcb_output/ShieldXL-M-CPL.csv','w',newline='')); w.writerow(['Designator','Mid X','Mid Y','Rotation','Layer']); [w.writerow([x['Ref'],x['PosX']+'mm',x['PosY']+'mm',x['Rot'],'Top' if x['Side'].strip().lower()=='top' else 'Bottom']) for x in r]"
+
+          # Clean & format BOM for JLCPCB (merges any LCSC field variation into 'LCSC Part #')
+          python3 -c "import csv; r=csv.DictReader(open('jlcpcb_output/raw_bom.csv')); w=csv.writer(open('jlcpcb_output/ShieldXL-M-BOM.csv','w',newline='')); w.writerow(['Comment','Designator','Footprint','LCSC Part #']); [w.writerow([x.get('Comment',''), x.get('Designator',''), x.get('Footprint','').split(':')[-1], x.get('LCSC') or x.get('LCSC_ALT1') or x.get('LCSC_ALT2') or x.get('MPN') or '']) for x in r if not x.get('DNP')]"
 
           cd jlcpcb_output/gerbers && zip -r ../ShieldXL-M-Gerbers.zip ./*
 
@@ -39,3 +46,4 @@ jobs:
           path: |
             jlcpcb_output/ShieldXL-M-Gerbers.zip
             jlcpcb_output/ShieldXL-M-CPL.csv
+            jlcpcb_output/ShieldXL-M-BOM.csv
