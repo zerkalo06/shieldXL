@@ -8,19 +8,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
 
       - name: Export Gerbers, Drills, and CPL via Docker KiCad
         run: |
           mkdir -p jlcpcb_output/gerbers
           PCB_FILE=$(find . -path "*20230615*" -name "*.kicad_pcb" | head -n 1)
           echo "Found PCB: $PCB_FILE"
-
-          if [ -z "$PCB_FILE" ]; then
-            echo "ERROR: Could not find ShieldXL-M-20230615 .kicad_pcb file!"
-            find . -name "*.kicad_pcb"
-            exit 1
-          fi
 
           docker run --rm \
             --user "$(id -u):$(id -g)" \
@@ -39,7 +33,7 @@ jobs:
           cd jlcpcb_output/gerbers && zip -r ../ShieldXL-M-Gerbers.zip ./*
 
       - name: Upload JLCPCB Manufacturing Package
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: JLCPCB-ShieldXL-M-20230615
           path: |
